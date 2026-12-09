@@ -181,6 +181,20 @@ def video(vid):
     return render_template('video.html', v=v, chunks=chunks, hits=hits, q=q, t=request.args.get('t', type=int) or 0)
 
 
+@app.post('/video/<vid>/clip')
+def clip(vid):
+    try:
+        library.start_clip(vid, request.form.get('start', type=float), request.form.get('end', type=float))
+    except (ValueError, TypeError) as e:
+        library.clip_status.update(state='error', message=str(e))
+    return jsonify(library.clip_status)
+
+
+@app.get('/api/clip')
+def clip_state():
+    return jsonify(library.clip_status)
+
+
 @app.route('/search')
 def search():
     q = request.args.get('q', '').strip()

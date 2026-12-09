@@ -3,6 +3,7 @@ import json
 import os
 import random
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -338,3 +339,31 @@ def fetch_video(conn, ydl, vid, since=None, until=None):
                      (info.get('title') or vid, info.get('duration'), date, 'done' if chunks else 'none', kind, vid))
         conn.execute(TEXT_STATS + ' WHERE id = ?', (vid,))
     return False
+
+
+clip_status = {'state': 'idle', 'message': ''}  # idle | working | done | error
+
+
+def start_clip(vid, start, end):
+    """Cut start..end seconds of a video into the user's Downloads folder, in the background."""
+    if clip_status['state'] == 'working':
+        raise ValueError('A clip is already being saved.')
+    if not shutil.which('ffmpeg'):
+        raise ValueError('Clips need ffmpeg, which was not found. Install it and restart the app.')
+    if not (0 <= start < end <= start + 3600):
+        raise ValueError('Pick a start before the end, no longer than an hour.')
+    clip_status.update(state='working', message='Saving clip...')
+    threading.Thread(target=_clip, args=(vid, start, end), daemon=True).start()
+
+
+def _clip(vid, start, end):
+    out = Path.home() / 'Downloads'
+    out.mkdir(exist_ok=True)
+    opts = dict(YDL_OPTS, format='b[height<=720][ext=mp4]/bv*[height<=720][vcodec^=avc1]+ba[ext=m4a]/b[height<=720]', outtmpl=str(out / f'%(title).80B {int(start)}-{int(end)}.%(ext)s'), restrictfilenames=False,
+                download_ranges=yt_dlp.utils.download_range_func(None, [(start, end)]))
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([f'https://www.youtube.com/watch?v={vid}'])
+        clip_status.update(state='done', message='Clip saved to your Downloads folder.')
+    except Exception as e:
+        clip_status.update(state='error', message=f'Clip failed: {str(e)[:200]}')
