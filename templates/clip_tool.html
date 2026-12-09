@@ -1,0 +1,63 @@
+{# Shared clip box. Pages call clipTool.set(videoId, start, end, title) and define playAt(videoId, start, end); clipQuote(start, end) is optional. #}
+<style>
+.clip{padding:16px;display:grid;gap:12px}
+.clip .times{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end}
+.clip label{font-size:14px;font-weight:600;display:grid;gap:4px}
+.clip input{font-variant-numeric:tabular-nums}
+.clip .indet{width:40%;animation:slide 1.2s ease-in-out infinite alternate}
+@keyframes slide{from{margin-left:0}to{margin-left:60%}}
+</style>
+<section class="panel clip" id="clipbox" aria-labelledby="clip-h" hidden>
+  <div class="row" style="justify-content:space-between"><h3 id="clip-h">Clip</h3><span class="muted small" id="clip-len"></span></div>
+  <div class="times">
+    <label>Start<input id="clip-s" inputmode="numeric" placeholder="0:00"></label>
+    <label>End<input id="clip-e" inputmode="numeric" placeholder="0:30"></label>
+    <button id="clip-play" type="button">Play clip</button>
+  </div>
+  <div class="row">
+    <button id="clip-dl" type="button" class="primary">Download clip</button>
+    <button id="copy-link" type="button">Copy clip link</button>
+    <button id="copy-quote" type="button" hidden>Copy quote</button>
+    <span class="small muted" id="copied" aria-live="polite"></span>
+  </div>
+  <div class="track" id="clip-bar" hidden><div class="sync-fill indet"></div></div>
+</section>
+<script>
+window.clipTool = (() => {
+  const $ = s => document.getElementById(s);
+  let vid, title, clip;
+  const hms = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+  const secs = str => str.trim().split(':').reduce((a, p) => a * 60 + (+p || 0), 0);
+  const note = t => { $('copied').textContent = t; };
+  function show() {
+    $('clipbox').hidden = false;
+    $('clip-s').value = hms(clip.s); $('clip-e').value = hms(clip.e);
+    $('clip-len').textContent = `${hms(clip.e - clip.s)} long`;
+    $('copy-quote').hidden = !window.clipQuote;
+    window.onClip?.(clip);
+  }
+  for (const k of ['clip-s', 'clip-e']) $(k).addEventListener('change', () => {
+    const s = secs($('clip-s').value), e = secs($('clip-e').value);
+    if (e > s) clip = { s, e }; show();
+  });
+  async function copy(text, what) {
+    try { await navigator.clipboard.writeText(text); note(`${what} copied`); } catch { note('Copy failed; select and copy by hand'); }
+    setTimeout(() => note(''), 2500);
+  }
+  $('clip-play').onclick = () => window.playAt(vid, clip.s, clip.e);
+  $('copy-link').onclick = () => copy(`https://www.youtube.com/embed/${vid}?start=${clip.s}&end=${clip.e}`, 'Link');
+  $('copy-quote').onclick = () => copy(`${window.clipQuote(clip.s, clip.e)}\n\n${title} (${hms(clip.s)}): https://www.youtube.com/watch?v=${vid}&t=${clip.s}s`, 'Quote');
+  $('clip-dl').onclick = async () => {
+    $('clip-dl').disabled = true; $('clip-bar').hidden = false; note('Saving clip...');
+    await fetch(`/video/${vid}/clip`, { method: 'POST', body: new URLSearchParams({ start: clip.s, end: clip.e }) });
+    for (;;) {
+      const s = await (await fetch('/api/clip')).json(); note(s.message);
+      if (s.state !== 'working') break;
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    $('clip-dl').disabled = false; $('clip-bar').hidden = true;
+  };
+  return { set(v, s, e, t) { vid = v; title = t; clip = { s, e }; show(); } };
+})();
+</script>

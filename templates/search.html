@@ -1,31 +1,98 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Search Results</title>
-</head>
-<body>
-    <h1>Search Results for "{{ query }}"</h1>
+{% extends 'base.html' %}
+{% block title %}{{ q or 'Search' }}{% endblock %}
+{% block style %}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,170px) auto;gap:10px}
+.searchform{margin-bottom:16px}
+.summary{color:var(--muted);margin:0 0 20px}
+.layout{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(380px,1fr);gap:28px;align-items:start}
+.preview{position:sticky;top:16px;display:grid;gap:10px}
+.preview .ph{aspect-ratio:16/9;border-radius:6px;border:1px dashed var(--line);display:grid;place-items:center;color:var(--muted);font-size:14px;padding:20px;text-align:center}
+.result{padding:18px 20px;margin-bottom:12px}
+.rhead{display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px;margin-bottom:12px}
+.rhead img{width:120px;aspect-ratio:16/9;object-fit:cover;border-radius:8px;background:var(--line);display:block}
+.rhead h3 a{text-decoration:none}
+.hit{display:grid;grid-template-columns:5em minmax(0,1fr);align-items:start;gap:12px;padding:10px;margin:0 -10px;border-radius:10px;text-decoration:none;color:inherit}
+.hit:hover,.hit.active{background:color-mix(in srgb,var(--mark) 30%,transparent);color:inherit}
+.hit p{margin:0}
+.more{font-size:14px;margin-top:6px}
+@media (max-width:1000px){.layout{grid-template-columns:1fr}.preview{display:none}}
+@media (max-width:700px){.bar{grid-template-columns:1fr auto}.bar input{grid-column:1/-1}.rhead{grid-template-columns:88px minmax(0,1fr)}.rhead img{width:88px}}
+{% endblock %}
+{% block topsearch %}{% endblock %}
+{% block content %}
+<form class="searchform" action="/search" role="search"><div class="bar">
+  <input name="q" id="q" value="{{ q }}" placeholder="Search for a word or a quote" aria-label="Search transcripts" autofocus>
+  <select name="sort" id="sort" aria-label="Sort by">
+    {% for k, label in [('relevance','Best match'),('newest','Newest first'),('oldest','Oldest first')] %}
+    <option value="{{ k }}"{{ ' selected' if k == sort }}>{{ label }}</option>{% endfor %}
+  </select>
+  <button class="primary">Search</button>
+  </div>
+  {% include 'picks.html' %}
+</form>
 
-    {% if results %}
-        <ul>
-        {% for result in results %}
-            <li>
-                <h3><a href="/video/{{ result.video_id }}">{{ result.title }}</a></h3>
-                <p><strong>Uploader:</strong> {{ result.uploader_name }}</p>
-                <p><strong>Upload Date:</strong> {{ result.date_uploaded }}</p>
-                {% for snippet in result.snippets %}
-                    <p>{{ snippet|safe }}</p>
-                {% endfor %}
-                <a href="/video/{{ result.video_id }}">View Full Transcript</a>
-            </li>
-        {% endfor %}
-        </ul>
-    {% else %}
-        <p>No results found.</p>
-    {% endif %}
+{% if q %}
+<p class="summary">
+  {% if groups %}{{ '{:,}'.format(hit_count) }}{{ '+' if capped }} moment{{ '' if hit_count == 1 else 's' }} in {{ groups|length }} video{{ '' if groups|length == 1 else 's' }}.
+  Click a line to play it.{% else %}Nothing matched “{{ q }}”. Check the spelling, try fewer words, or sync more channels.{% endif %}
+</p>
+{% endif %}
 
-    <br><a href="/">Back to Channels</a>
-</body>
-</html>
+<div class="layout">
+  <div id="results">
+    {% for g in groups %}{% set v = g.video %}
+    <article class="panel result">
+      <div class="rhead">
+        <a href="/video/{{ v.video_id }}?q={{ q|urlencode }}" tabindex="-1"><img src="https://i.ytimg.com/vi/{{ v.video_id }}/mqdefault.jpg" alt="" loading="lazy"></a>
+        <div>
+          <h3><a href="/video/{{ v.video_id }}?q={{ q|urlencode }}">{{ v.title }}</a></h3>
+          <div class="small muted">{{ v.channel }}{% if v.upload_date %}, {{ v.upload_date }}{% endif %}</div>
+        </div>
+      </div>
+      {% for h in g.hits[:3] %}
+      <a class="hit" href="/video/{{ h.video_id }}?q={{ q|urlencode }}&t={{ h.start }}" data-id="{{ h.video_id }}" data-t="{{ h.start }}">
+        <span class="ts">{{ h.start|hms }}</span><p class="caption">{{ h.text|marks }}</p>
+      </a>
+      {% endfor %}
+      {% if g.hits|length > 3 %}<div class="more"><a href="/video/{{ v.video_id }}?q={{ q|urlencode }}">{{ g.hits|length - 3 }} more in this video</a></div>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% if groups %}
+  <aside class="preview" aria-label="Preview">
+    <div class="ph" id="ph">Click any line to play that moment here.</div>
+    <iframe class="player" id="player" title="Video player" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" hidden></iframe>
+    {% include "clip_tool.html" %}
+    <div class="small"><b id="ptitle"></b> <a id="popen" hidden>Open transcript</a></div>
+  </aside>
+  {% endif %}
+</div>
+{% endblock %}
+{% block script %}
+<script>
+{
+  const player = document.getElementById('player'), aside = document.querySelector('.preview');
+  document.getElementById('results').addEventListener('click', e => {
+    const hit = e.target.closest('.hit');
+    if (!hit || !player || getComputedStyle(aside).display === 'none') return;  // narrow screens open the video page
+    e.preventDefault();
+    player.src = `https://www.youtube-nocookie.com/embed/${hit.dataset.id}?start=${hit.dataset.t}&autoplay=1&rel=0&enablejsapi=1`;
+    player.hidden = false; document.getElementById('ph').hidden = true;
+    document.getElementById('ptitle').textContent = hit.closest('.result').querySelector('h3').textContent;
+    const open = document.getElementById('popen'); open.href = hit.href; open.hidden = false;
+    document.querySelectorAll('.hit.active').forEach(x => x.classList.remove('active'));
+    hit.classList.add('active');
+    clipTool.set(hit.dataset.id, +hit.dataset.t, +hit.dataset.t + 30, document.getElementById('ptitle').textContent);
+  });
+  window.playAt = (id, s, e) => { player.src = `https://www.youtube-nocookie.com/embed/${id}?start=${s}&end=${e}&autoplay=1&rel=0&enablejsapi=1`; };
+  // Ask the embedded player for its position so "Open transcript" resumes where the video is now.
+  player?.addEventListener('load', () => player.contentWindow.postMessage(JSON.stringify({ event: 'listening' }), '*'));
+  addEventListener('message', e => {
+    if (e.source !== player?.contentWindow) return;
+    let d; try { d = JSON.parse(e.data); } catch { return; }
+    const now = d.info?.currentTime, open = document.getElementById('popen');
+    if (now != null) open.href = open.href.replace(/&t=\d+|$/, `&t=${Math.floor(now)}`);
+  });
+}
+</script>
+{% endblock %}

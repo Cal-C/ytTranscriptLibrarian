@@ -1,0 +1,10 @@
+{# Channel checkboxes for a search form. Nothing ticked searches everything. #}
+{% if channels|length > 1 %}
+<div class="picks" role="group" aria-label="Channels to search">
+  <span class="small muted">Search in</span>
+  {% for c in channels %}
+  <label class="pick"><input type="checkbox" name="channel" value="{{ c.id }}"{{ ' checked' if not picked or c.id in picked }}>
+    {% if c.has_avatar %}<img class="av" src="/avatar/{{ c.id }}" alt="">{% else %}<span class="av" aria-hidden="true">{{ c.name[:1] }}</span>{% endif %}{{ c.name }}</label>
+  {% endfor %}
+</div>
+{% endif %}

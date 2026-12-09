@@ -1,24 +1,130 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Channels</title>
-</head>
-<body>
-    <h1>Channels</h1>
-    
-    <!-- Search form -->
-    <form action="/search" method="POST">
-        <label for="query">Search Transcripts:</label>
-        <input type="text" id="query" name="query" required>
-        <button type="submit">Search</button>
-    </form>
+{% extends 'base.html' %}
+{% block title %}Library{% endblock %}
+{% block refresh %}1{% endblock %}
+{% block topsearch %}{% endblock %}
+{% block style %}
+.hero{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:start;margin-bottom:32px}
+.bigsearch{display:flex;gap:10px}
+.bigsearch input{font-size:18px;padding:14px 18px;border-radius:6px;border:2px solid var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:2px solid var(--ink)}
+.stat{padding:12px 12px 0 0}
+.stat b{display:block;font:600 clamp(24px,3vw,36px)/1.1 var(--display);letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat span{font-size:14px;color:var(--muted)}
+.add{padding:18px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,180px) minmax(0,180px) auto;gap:8px 10px;align-items:end;margin-bottom:28px}
+.add label{font-weight:600;font-size:14px;display:grid;gap:4px}
+.add small{grid-column:1/-1;color:var(--muted);font-size:14px}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:14px;color:var(--muted);font-weight:600;padding:0;border-bottom:1px solid var(--line);white-space:nowrap}
+th button{all:unset;box-sizing:border-box;cursor:pointer;display:block;width:100%;padding:12px 14px}
+th button:hover,th button:focus-visible{color:var(--ink)}
+th[aria-sort] button::after{content:" ↓"}
+th[aria-sort=ascending] button::after{content:" ↑"}
+td{padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right}
+th.n button{text-align:right}
+.who{display:flex;align-items:center;gap:12px}
+.who .av{width:44px;height:44px;font-size:18px}
+.who a{font-weight:600;font-size:17px;text-decoration:none}
+.who a:hover{text-decoration:underline}
+.meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden;width:120px;margin-top:6px}
+.meter i{display:block;height:100%;background:var(--ink)}
+.acts{display:flex;gap:6px;justify-content:flex-end}
+.acts button{min-height:36px;padding:6px 12px;font-size:14px}
+.empty{padding:36px;text-align:center}
+.empty p{color:var(--muted);max-width:46ch;margin:10px auto 0}
+@media (max-width:900px){.hero{grid-template-columns:1fr}.add{grid-template-columns:1fr}.hide-md{display:none}}
+@media (max-width:600px){.bigsearch{flex-direction:column}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.hide-sm{display:none}td{padding:10px 8px}}
+{% endblock %}
+{% block content %}
+<section class="hero">
+  <form action="/search" role="search">
+    <div class="bigsearch">
+      <input name="q" id="home-q" placeholder="Search for a word or a quote" aria-label="Search transcripts" autofocus>
+      <button class="primary">Search</button>
+    </div>
+    {% set picked = [] %}{% include 'picks.html' %}
+  </form>
+  <div class="stats">
+    <div class="stat"><b>{{ channels|length }}</b><span>channel{{ '' if channels|length == 1 else 's' }}</span></div>
+    <div class="stat"><b>{{ '{:,}'.format(channels|sum(attribute='done')) }}</b><span>transcripts</span></div>
+    {% set hours = (channels|sum(attribute='minutes')) / 60 %}
+    <div class="stat"><b>{{ '{:,.0f}'.format(hours) if hours >= 10 else '%.1f'|format(hours) }}</b><span>hours</span></div>
+    <div class="stat"><b>{{ disk|size }}</b><span>on disk</span></div>
+  </div>
+</section>
 
-    <ul>
-        {% for channel in channels %}
-        <li><a href="/channel/{{ channel[2] }}">{{ channel[1] }}</a></li>
-        {% endfor %}
-    </ul>
-</body>
-</html>
+<form class="panel add" method="post" action="/channels">
+  <label>Add a channel<input id="url" name="url" placeholder="https://www.youtube.com/@channelname" required></label>
+  <label><span>From <span class="muted">(optional)</span></span><input id="since" name="since" type="date"></label>
+  <label><span>To <span class="muted">(optional)</span></span><input id="until" name="until" type="date"></label>
+  <button class="primary">Add and sync</button>
+  <small>Paste any link to the channel, or just its @handle. A date range keeps the first sync short; you can widen it later from the channel's page.</small>
+</form>
+
+{% if channels %}
+<div class="row" style="justify-content:space-between;margin-bottom:12px">
+  <h2>Channels</h2>
+  <form method="post" action="/sync"><button class="quiet">Check all for new videos</button></form>
+</div>
+<div class="panel scroll">
+  <table id="channels">
+    <thead><tr>
+      <th aria-sort="ascending"><button type="button" data-k="0">Channel</button></th>
+      <th class="n"><button type="button" data-k="1">Transcripts</button></th>
+      <th class="n hide-sm"><button type="button" data-k="2">Minutes</button></th>
+      <th class="n hide-sm"><button type="button" data-k="3">Words</button></th>
+      <th class="n hide-md"><button type="button" data-k="4">Storage</button></th>
+      <th class="hide-md"><button type="button" data-k="5">Last synced</button></th>
+      <th aria-label="Actions"></th>
+    </tr></thead>
+    <tbody>
+    {% for c in channels %}
+      <tr>
+        <td data-v="{{ c.name|lower }}"><div class="who">
+          {% if c.has_avatar %}<img class="av" src="/avatar/{{ c.id }}" alt="">{% else %}<span class="av" aria-hidden="true">{{ c.name[:1] }}</span>{% endif %}
+          <div><a href="/channel/{{ c.id }}">{{ c.name }}</a>
+            <div class="small muted">{{ c|date_range }}</div></div>
+        </div></td>
+        <td class="n num" data-v="{{ c.done }}">{{ '{:,}'.format(c.done) }} <span class="muted">of {{ '{:,}'.format(c.videos) }}</span>
+          <div class="meter" style="margin-left:auto" role="img" aria-label="{{ c.done }} of {{ c.videos }} videos have transcripts"><i style="width:{{ (100 * c.done / c.videos) if c.videos else 0 }}%"></i></div></td>
+        <td class="n num hide-sm" data-v="{{ c.minutes }}">{{ '{:,}'.format(c.minutes) }}</td>
+        <td class="n num hide-sm" data-v="{{ c.words }}">{{ '{:,}'.format(c.words) }}</td>
+        <td class="n num hide-md" data-v="{{ c.storage }}">{{ c.storage|size }}</td>
+        <td class="num muted small hide-md" data-v="{{ c.last_synced or '' }}">{{ c.last_synced[:10] if c.last_synced else 'Not yet' }}</td>
+        <td><div class="acts">
+          <form method="post" action="/sync/{{ c.id }}"><button class="quiet">Sync</button></form>
+          <form method="post" action="/channel/{{ c.id }}/delete" data-msg="Delete {{ c.name }} and all {{ '{:,}'.format(c.done) }} of its saved transcripts from this computer?" onsubmit="return confirm(this.dataset.msg)">
+            <button class="quiet danger" aria-label="Delete {{ c.name }}">Delete</button></form>
+        </div></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="panel empty">
+  <h2>Your library is empty</h2>
+  <p>Add a YouTube channel above. Its captions download to this computer in the background, then everything here is searchable, even offline.</p>
+</div>
+{% endif %}
+{% endblock %}
+{% block script %}
+<script>
+{
+  const table = document.getElementById('channels');
+  table?.querySelector('thead').addEventListener('click', e => {
+    const b = e.target.closest('button[data-k]'); if (!b) return;
+    const th = b.parentElement, k = +b.dataset.k, asc = th.getAttribute('aria-sort') === 'descending' || (!th.hasAttribute('aria-sort') && k === 0);
+    table.querySelectorAll('th').forEach(x => x.removeAttribute('aria-sort'));
+    th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
+    const val = r => r.cells[k].dataset.v, num = k >= 1 && k <= 4;
+    const rows = [...table.tBodies[0].rows].sort((a, b) => {
+      const d = num ? val(a) - val(b) : val(a).localeCompare(val(b));
+      return asc ? d : -d;
+    });
+    table.tBodies[0].append(...rows);
+  });
+}
+</script>
+{% endblock %}
