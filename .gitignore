@@ -5,3 +5,8 @@ transcripts.json
 errors.json
 reduced_kid_transcripts*
 targets.csv
+__pycache__/
+.venv/
+build/
+dist/
+*.spec

@@ -1,23 +1,142 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Video Transcript</title>
-</head>
-<body>
-    <h1>Video Transcript</h1>
-    
-    <!-- Display the video title and link -->
-    {% if video_transcripts %}
-        <h2>{{ video_transcripts[0][0] }}</h2>
-        <p><a href="{{ video_transcripts[0][1] }}" target="_blank">Watch on YouTube</a></p>
-    {% endif %}
+{% extends 'base.html' %}
+{% block title %}{{ v.title }}{% endblock %}
+{% block style %}
+.page{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.side{position:sticky;top:16px;display:grid;gap:16px}
+.side h1{font-size:clamp(24px,3vw,32px)}
+.meta{font-size:14px;color:var(--muted);margin-top:8px}
+.clip{padding:16px;display:grid;gap:12px}
+.clip .times{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end}
+.clip label{font-size:14px;font-weight:600;display:grid;gap:4px}
+.clip input{font-variant-numeric:tabular-nums}
+.find{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.find input{flex:1 1 200px}
+.lines{padding:6px}
+.line{display:grid;grid-template-columns:5em minmax(0,1fr) auto;gap:12px;align-items:start;padding:10px;border-radius:10px;scroll-margin:120px}
+.line p{margin:0;font-size:16px}
+.line.hit{background:color-mix(in srgb,var(--mark) 35%,transparent)}
+.line.active{box-shadow:inset 3px 0 0 var(--accent)}
+.line.inclip{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.addclip{font-size:13px;padding:4px 8px;min-height:0;border-radius:8px;opacity:.55}
+.line:hover .addclip,.addclip:focus-visible{opacity:1}
+@media (max-width:900px){.page{display:block}.side{display:contents}.player{position:sticky;top:0;z-index:2;border-radius:0 0 12px 12px;margin-bottom:16px}.clip,.vhead{margin-bottom:16px}}
+{% endblock %}
+{% block content %}
+<div class="page">
+  <div class="side">
+    <div class="vhead">
+      <a href="/channel/{{ v.channel_id }}" class="muted small">{{ v.channel }}</a>
+      <h1>{{ v.title }}</h1>
+      <div class="meta">{{ v.upload_date or '' }}{% if v.duration %}, {{ v.duration|hms }} long{% endif %},
+        {{ 'uploaded captions' if v.caption_kind == 'manual' else 'auto-generated captions' }}.
+        <a id="yt" href="https://www.youtube.com/watch?v={{ v.id }}&t={{ t }}s" target="_blank" rel="noopener">Watch on YouTube</a></div>
+    </div>
+    <iframe class="player" id="player" title="Video player" allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+      src="https://www.youtube-nocookie.com/embed/{{ v.id }}?start={{ t }}&rel=0"></iframe>
+    <section class="panel clip" aria-labelledby="clip-h">
+      <div class="row" style="justify-content:space-between"><h3 id="clip-h">Clip</h3><span class="muted small" id="clip-len">Press “+ Clip” on any line to start one</span></div>
+      <div class="times">
+        <label>Start<input id="clip-s" inputmode="numeric" placeholder="0:00"></label>
+        <label>End<input id="clip-e" inputmode="numeric" placeholder="0:30"></label>
+        <button id="clip-play" type="button">Play clip</button>
+      </div>
+      <div class="row">
+        <button id="copy-link" type="button" class="primary">Copy clip link</button>
+        <button id="copy-quote" type="button">Copy quote</button>
+        <button id="clip-clear" type="button" class="quiet">Clear</button>
+        <span class="small muted" id="copied" aria-live="polite"></span>
+      </div>
+    </section>
+  </div>
 
-    <ul>
-        {% for entry in video_transcripts %}
-        <li><strong>{{ entry[2] }}s:</strong> {{ entry[3] }}</li>
-        {% endfor %}
-    </ul>
-</body>
-</html>
+  <div>
+    <div class="find">
+      {% if q %}<span class="small"><b>{{ hits|length }}</b> part{{ ' mentions' if hits|length == 1 else 's mention' }} “{{ q }}”</span>
+        <button type="button" id="prev" class="quiet" aria-label="Previous match">↑</button><button type="button" id="next" class="quiet" aria-label="Next match">↓</button>{% endif %}
+      <input id="filter" placeholder="Find in this transcript" aria-label="Find in this transcript">
+    </div>
+    <div class="panel lines" id="lines">
+      {% for c in chunks %}
+      <div class="line{{ ' hit' if c.start in hits }}" id="t-{{ c.start }}" data-start="{{ c.start }}">
+        <button type="button" class="ts" data-seek="{{ c.start }}" aria-label="Play from {{ c.start|hms }}">{{ c.start|hms }}</button>
+        <p class="caption">{% if c.start in hits %}{{ hits[c.start]|marks }}{% else %}{{ c.text }}{% endif %}</p>
+        <button type="button" class="addclip quiet" aria-label="Add {{ c.start|hms }} to clip">+ Clip</button>
+      </div>
+      {% else %}
+      <p class="muted" style="padding:12px">No transcript saved for this video.</p>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+{
+  const id = {{ v.id|tojson }}, title = {{ v.title|tojson }};
+  const lines = [...document.querySelectorAll('.line')], starts = lines.map(l => +l.dataset.start);
+  const duration = {{ (v.duration or 0)|tojson }} || (starts.at(-1) || 0) + 30;
+  const player = document.getElementById('player'), yt = document.getElementById('yt');
+  const $ = s => document.getElementById(s);
+  const hms = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
+  const secs = str => str.trim().split(':').reduce((a, p) => a * 60 + (+p || 0), 0);
+  const lineAt = t => { let i = 0; while (i + 1 < starts.length && starts[i + 1] <= t) i++; return lines[i]; };
+
+  function play(start, end) {
+    player.src = `https://www.youtube-nocookie.com/embed/${id}?start=${start}${end ? '&end=' + end : ''}&autoplay=1&rel=0`;
+    yt.href = `https://www.youtube.com/watch?v=${id}&t=${start}s`;
+    lines.forEach(l => l.classList.toggle('active', l === lineAt(start)));
+  }
+
+  // clip: a start/end range in seconds; + Clip grows it to cover the line, or restarts it from that line
+  let clip = null;
+  function showClip() {
+    $('clip-s').value = clip ? hms(clip.s) : ''; $('clip-e').value = clip ? hms(clip.e) : '';
+    $('clip-len').textContent = clip ? `${hms(clip.e - clip.s)} long` : 'Press “+ Clip” on any line to start one';
+    lines.forEach((l, i) => l.classList.toggle('inclip', !!clip && starts[i] >= clip.s && starts[i] < clip.e));
+  }
+  function addLine(i) {
+    const s = starts[i], e = starts[i + 1] ?? duration;
+    if (!clip || (s >= clip.s && e <= clip.e)) clip = { s, e };
+    else clip = { s: Math.min(clip.s, s), e: Math.max(clip.e, e) };
+    showClip();
+  }
+  for (const k of ['clip-s', 'clip-e']) $(k).addEventListener('change', () => {
+    const s = secs($('clip-s').value), e = secs($('clip-e').value);
+    clip = e > s ? { s, e } : clip; showClip();
+  });
+  const clipLink = () => `https://www.youtube.com/embed/${id}?start=${clip.s}&end=${clip.e}`;
+  async function copy(text, what) {
+    try { await navigator.clipboard.writeText(text); $('copied').textContent = `${what} copied`; }
+    catch { $('copied').textContent = 'Copy failed; select and copy by hand'; }
+    setTimeout(() => $('copied').textContent = '', 2500);
+  }
+  $('clip-play').onclick = () => clip && play(clip.s, clip.e);
+  $('copy-link').onclick = () => clip && copy(clipLink(), 'Link');
+  $('copy-quote').onclick = () => clip && copy(
+    lines.filter((l, i) => starts[i] >= clip.s && starts[i] < clip.e).map(l => l.querySelector('p').textContent.trim()).join(' ')
+    + `\n\n${title} (${hms(clip.s)}): https://www.youtube.com/watch?v=${id}&t=${clip.s}s`, 'Quote');
+  $('clip-clear').onclick = () => { clip = null; showClip(); };
+
+  $('lines').addEventListener('click', e => {
+    const line = e.target.closest('.line'); if (!line) return;
+    if (e.target.closest('.ts')) play(+line.dataset.start);
+    if (e.target.closest('.addclip')) addLine(lines.indexOf(line));
+  });
+
+  const hits = lines.filter(l => l.classList.contains('hit')); let h = -1;
+  const go = d => { if (!hits.length) return; h = (h + d + hits.length) % hits.length;
+    hits[h].scrollIntoView({ block: 'center', behavior: 'smooth' }); play(+hits[h].dataset.start); };
+  $('next')?.addEventListener('click', () => go(1));
+  $('prev')?.addEventListener('click', () => go(-1));
+
+  $('filter').addEventListener('input', e => {
+    const f = e.target.value.trim().toLowerCase();
+    for (const l of lines) l.hidden = !!f && !l.textContent.toLowerCase().includes(f);
+  });
+
+  const t = {{ t|tojson }};
+  if (t && lines.length) { const l = lineAt(t); l.classList.add('active'); l.scrollIntoView({ block: 'center' }); }
+}
+</script>
+{% endblock %}
